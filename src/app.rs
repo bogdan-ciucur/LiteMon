@@ -120,8 +120,20 @@ fn battery_status(d: &Device) -> Status {
 
 pub fn battery_text(d: &Device) -> String {
     let pct = d.percent.map_or("?".to_string(), |p| format!("{}{}%", if d.approx { "~" } else { "" }, p));
+    let ago = || {
+        let mins = crate::util::ticks().saturating_sub(d.last_seen) / 60000;
+        if d.last_seen == 0 {
+            "last known".to_string()
+        } else if mins < 1 {
+            "just now".to_string()
+        } else if mins < 60 {
+            format!("{mins} min ago")
+        } else {
+            format!("{} h ago", mins / 60)
+        }
+    };
     match (d.online, d.percent.is_some(), d.charge) {
-        (false, true, _) => format!("{pct} (asleep or disconnected)"),
+        (false, true, _) => format!("{pct} · {}", ago()),
         (false, false, _) => "off".into(),
         (true, _, Charge::Charging) => format!("{pct} charging"),
         (true, _, Charge::Full) => format!("{pct} full"),
@@ -243,7 +255,10 @@ impl App {
                 (Status::Dim, _) | (_, None) => Some(t.muted()),
                 (_, Some(p)) => Some(battery_color(p, t.light_apps)),
             };
-            rows.push(Row::value(icon, &d.name, battery_text(d), color));
+            let icon = icon.map(|(id, c)| (id, if d.online { c } else { t.muted() }));
+            let mut row = Row::value(icon, &d.name, battery_text(d), color);
+            row.dot = Some(d.online);
+            rows.push(row);
         }
         if let Some(note) = self.cpu_note() {
             rows.push(Row::note(note));

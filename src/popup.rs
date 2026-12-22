@@ -30,17 +30,18 @@ pub struct Row {
     pub label: String,
     pub value: String,
     pub color: Option<u32>,
+    pub dot: Option<bool>,
 }
 
 impl Row {
     pub fn header(label: &str, value: &str) -> Row {
-        Row { kind: RowKind::Header, icon: None, label: label.into(), value: value.into(), color: None }
+        Row { kind: RowKind::Header, icon: None, label: label.into(), value: value.into(), color: None, dot: None }
     }
     pub fn value(icon: Option<(String, u32)>, label: &str, value: String, color: Option<u32>) -> Row {
-        Row { kind: RowKind::Value, icon, label: label.into(), value, color }
+        Row { kind: RowKind::Value, icon, label: label.into(), value, color, dot: None }
     }
     pub fn note(text: &str) -> Row {
-        Row { kind: RowKind::Note, icon: None, label: text.into(), value: String::new(), color: None }
+        Row { kind: RowKind::Note, icon: None, label: text.into(), value: String::new(), color: None, dot: None }
     }
 }
 
@@ -185,13 +186,25 @@ pub fn render(p: &Popup, theme: &Theme, dpi: u32) -> Canvas {
             }
             RowKind::Value => {
                 let mut lx = left;
+                if let Some(online) = r.dot {
+                    let d = (8.0 * m.s).round() as i32;
+                    let dy = y + (m.row - d) / 2;
+                    if online {
+                        c.rrect(lx, dy, d, d, d as f32 / 2.0, theme.app(crate::theme::Status::Good), 255);
+                    } else {
+                        c.frame(lx, dy, d, d, d as f32 / 2.0, 1.5 * m.s, theme.muted());
+                    }
+                    lx += d + (7.0 * m.s) as i32;
+                }
                 if let Some((id, color)) = &r.icon {
                     let im = icons::mask(id, m.icon);
                     c.mask(&im, lx, y + (m.row - m.icon) / 2, *color, 255);
                     lx += m.icon + (8.0 * m.s) as i32;
                 }
                 let v = text_lcd(&r.value, m.font, vw);
-                let l = text_lcd(&r.label, m.font, 400);
+                let room = right - v.w - (10.0 * m.s) as i32 - lx;
+                let label = crate::settings::ellipsize(&r.label, m.font, room);
+                let l = text_lcd(&label, m.font, 400);
                 c.lcd(&l, lx, y + (m.row - l.h) / 2, theme.muted());
                 c.lcd(&v, right - v.w, y + (m.row - v.h) / 2, r.color.unwrap_or(theme.text()));
                 y += m.row;

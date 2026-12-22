@@ -56,6 +56,10 @@ fn main() {
         diag(out.unwrap_or_else(|| "litemon-diag.txt".into()));
         return;
     }
+    if let Some(Some(out)) = arg_after("--preview-status") {
+        preview_status(&out);
+        return;
+    }
     if let Some(Some(out)) = arg_after("--preview") {
         let face = args.iter().position(|a| a == "--preview").and_then(|i| args.get(i + 2)).map(|s| s.as_str());
         preview(&out, face);
@@ -362,7 +366,7 @@ fn preview(out: &str, face: Option<&str>) {
                 battery: Some(app::battery_color(p, false)),
                 online,
             };
-            for (k, pic) in [tray::render_picture(&v, &theme, 16), tray::render_value(&v, theme.taskbar(status), 16, 700, true, 100)].iter().enumerate() {
+            for (k, pic) in [tray::render_picture(&v, &theme, 16), tray::render_value(&v, theme.taskbar(status), 16, 700, true, 100, 0xFFFFFF)].iter().enumerate() {
                 let mut big = gfx::Canvas::new(48, 48);
                 for yy in 0..48 {
                     for xx in 0..48 {
@@ -403,7 +407,7 @@ fn preview(out: &str, face: Option<&str>) {
             battery: None,
             online: true,
         };
-        let pic = tray::render_value(&v, 0xFFFFFF, 16, 700, units, 100);
+        let pic = tray::render_value(&v, 0xFFFFFF, 16, 700, units, 100, 0xFFFFFF);
         let yy = c.h - 52;
         for py in 0..48 {
             for px in 0..48 {
@@ -418,5 +422,90 @@ fn preview(out: &str, face: Option<&str>) {
             }
         }
     }
+    gfx::save_bmp(&c, out);
+}
+
+fn zoom_into(dst: &mut gfx::Canvas, src: &gfx::Canvas, x: i32, y: i32, z: i32) {
+    for py in 0..src.h * z {
+        for px in 0..src.w * z {
+            let s = src.px[((py / z) * src.w + px / z) as usize];
+            let a = s >> 24;
+            if a == 0 {
+                continue;
+            }
+            let idx = ((y + py) * dst.w + x + px) as usize;
+            let d = dst.px[idx];
+            let mix = |sh: u32| ((((s >> sh) & 255) + ((d >> sh) & 255) * (255 - a) / 255).min(255)) << sh;
+            dst.px[idx] = 0xFF00_0000 | mix(16) | mix(8) | mix(0);
+        }
+    }
+}
+
+fn preview_status(out: &str) {
+    unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    gfx::set_face("Segoe UI");
+    let w = 760;
+    let mut c = gfx::Canvas::new(w, 720);
+    c.clear(0x101010, 255);
+    let cases: [(&str, u32, u8, bool, bool); 6] = [
+        ("mouse", 0xAA64FF, 80, true, true),
+        ("mouse", 0xAA64FF, 80, false, true),
+        ("headset", 0x00BED2, 35, true, true),
+        ("headset", 0x00BED2, 35, false, true),
+        ("dot", 0xAA64FF, 56, true, false),
+        ("dot", 0xAA64FF, 56, false, false),
+    ];
+    for (band, light) in [(0, false), (1, true)] {
+        let theme = theme::Theme { light_taskbar: light, light_apps: light };
+        let top = band * 200;
+        c.rect(0, top, w, 190, if light { 0xEEEEEE } else { 0x1F1F1F }, 255);
+        c.text(if light { "Light taskbar" } else { "Dark taskbar" }, 14, top + 8, 14, 600, theme.taskbar(theme::Status::Normal));
+        for (i, (icon, color, p, online, picture)) in cases.iter().enumerate() {
+            let status = if *online { theme::Status::Normal } else { theme::Status::Dim };
+            let v = ItemView {
+                icon: icon.to_string(),
+                color: *color,
+                text: format!("{p}%"),
+                template: "100%",
+                status,
+                tip: String::new(),
+                level: Some(*p),
+                picture: *picture,
+                battery: Some(app::battery_color(*p, light)),
+                online: *online,
+            };
+            let pic = if *picture {
+                tray::render_picture(&v, &theme, 16)
+            } else {
+                tray::render_value(&v, theme.taskbar(status), 16, 700, true, 100, theme.taskbar(theme::Status::Normal))
+            };
+            let x = 20 + i as i32 * 122;
+            zoom_into(&mut c, &pic, x + 37, top + 38, 1);
+            zoom_into(&mut c, &pic, x + 18, top + 64, 4);
+            let cap = if *online { "connected" } else { "disconnected" };
+            let cw = gfx::text_width(cap, 12, 400);
+            c.text(cap, x + 45 - cw / 2, top + 134, 12, 400, theme.taskbar(theme::Status::Dim));
+        }
+    }
+    let theme = theme::Theme { light_taskbar: false, light_apps: false };
+    let dev = |icon: &str, color: u32, name: &str, value: &str, vcolor: Option<u32>, online: bool| {
+        let mut r = popup::Row::value(Some((icon.into(), if online { color } else { theme.muted() })), name, value.into(), vcolor);
+        r.dot = Some(online);
+        r
+    };
+    let p = popup::Popup {
+        hwnd: null_mut(),
+        rows: vec![
+            popup::Row::header("Devices", ""),
+            dev("mouse", 0xAA64FF, "PRO X 2", "56%", Some(app::battery_color(56, false)), true),
+            dev("headset", 0x00BED2, "WH-1000XM5", "50% · 12 min ago", Some(theme.muted()), false),
+            dev("headset", 0x00BED2, "HyperX Cloud III Wireless", "off", Some(theme.muted()), false),
+        ],
+        scale: 100,
+        weight: 700,
+    };
+    let pc = popup::render(&p, &theme, 96);
+    c.text("Details popup", 14, 408, 14, 600, 0xF0F0F0);
+    zoom_into(&mut c, &pc, 14, 434, 1);
     gfx::save_bmp(&c, out);
 }

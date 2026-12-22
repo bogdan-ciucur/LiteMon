@@ -173,6 +173,26 @@ impl Canvas {
         }
     }
 
+    pub fn erase(&mut self, m: &Mask, x: i32, y: i32) {
+        for my in 0..m.h {
+            let ty = y + my;
+            if ty < 0 || ty >= self.h {
+                continue;
+            }
+            for mx in 0..m.w {
+                let tx = x + mx;
+                if tx < 0 || tx >= self.w {
+                    continue;
+                }
+                let keep = 255 - m.a[(my * m.w + mx) as usize] as u32;
+                let idx = (ty * self.w + tx) as usize;
+                let p = self.px[idx];
+                let ch = |sh: u32| (((p >> sh) & 255) * keep / 255) << sh;
+                self.px[idx] = ch(24) | ch(16) | ch(8) | ch(0);
+            }
+        }
+    }
+
     pub fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, rgb: u32, alpha: u8) {
         for ty in y.max(0)..(y + h).min(self.h) {
             for tx in x.max(0)..(x + w).min(self.w) {

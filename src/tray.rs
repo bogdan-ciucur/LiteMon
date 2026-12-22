@@ -1,5 +1,5 @@
 use crate::app::{ItemView, WM_APP_TRAY};
-use crate::gfx::{make_icon, text_mask, Canvas};
+use crate::gfx::{add, make_icon, raster, text_mask, Canvas, Prim};
 use crate::icons;
 use crate::theme::{Status, Theme};
 use std::cell::RefCell;
@@ -28,7 +28,7 @@ fn uid(id: &str) -> u32 {
     (h & 0x7FFF_FFFF) | 0x100
 }
 
-pub fn render_value(v: &ItemView, fore: u32, size: i32, weight: i32, units: bool, scale: u32) -> Canvas {
+pub fn render_value(v: &ItemView, fore: u32, size: i32, weight: i32, units: bool, scale: u32, slash_color: u32) -> Canvas {
     let mut c = Canvas::new(size, size);
     let bar = (size / 8).max(2);
     match v.level {
@@ -54,7 +54,21 @@ pub fn render_value(v: &ItemView, fore: u32, size: i32, weight: i32, units: bool
         }
         px -= 1;
     }
+    if v.level.is_some() && !v.online {
+        slash(&mut c, ah, slash_color);
+    }
     c
+}
+
+fn slash(c: &mut Canvas, h: i32, color: u32) {
+    let w = c.w as f32;
+    let hh = h as f32;
+    let s = w / 16.0;
+    let (x0, y0, x1, y1) = (w * 0.12, hh * 0.92, w * 0.88, hh * 0.08);
+    let halo = raster(&[add(Prim::Line(x0, y0, x1, y1, 3.8 * s))], c.w, h, 1.0);
+    c.erase(&halo, 0, 0);
+    let line = raster(&[add(Prim::Line(x0, y0, x1, y1, 1.6 * s))], c.w, h, 1.0);
+    c.mask(&line, 0, 0, color, 235);
 }
 
 thread_local! {
@@ -105,6 +119,9 @@ pub fn render_picture(v: &ItemView, theme: &Theme, size: i32) -> Canvas {
             let bar = (size / 5).max(3);
             let g = size - bar - 1;
             c.mask(&icons::mask(&v.icon, g), (size - g) / 2, 0, color, 255);
+            if !v.online {
+                slash(&mut c, g, theme.taskbar(Status::Normal));
+            }
             level_bar(&mut c, v, p, bar);
         }
         None => c.mask(&icons::mask(&v.icon, size), 0, 0, color, 255),
@@ -172,7 +189,7 @@ impl Tray {
             if v.picture {
                 self.set(main, id, key, &v.tip, || render_picture(v, theme, size));
             } else {
-                self.set(main, id, key, &v.tip, || render_value(v, fore, size, weight, units, scale));
+                self.set(main, id, key, &v.tip, || render_value(v, fore, size, weight, units, scale, theme.taskbar(Status::Normal)));
             }
             keep.push(id.clone());
         }
