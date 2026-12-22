@@ -44,6 +44,9 @@ pub fn read_all(log: &mut Vec<String>) -> Vec<Device> {
     }
     let mut found = logitech::read(&ifaces, log);
     found.extend(hyperx::read(&ifaces, log));
+    for (name, connected) in bluetooth::connection_states() {
+        log.push(format!("bt: {name} connected={connected}"));
+    }
     for b in bluetooth::read() {
         if !found.iter().any(|f| f.name.eq_ignore_ascii_case(&b.name)) {
             found.push(b);

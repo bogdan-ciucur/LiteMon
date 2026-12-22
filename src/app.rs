@@ -121,7 +121,7 @@ fn battery_status(d: &Device) -> Status {
 pub fn battery_text(d: &Device) -> String {
     let pct = d.percent.map_or("?".to_string(), |p| format!("{}{}%", if d.approx { "~" } else { "" }, p));
     match (d.online, d.percent.is_some(), d.charge) {
-        (false, true, _) => format!("{pct} (asleep)"),
+        (false, true, _) => format!("{pct} (asleep or disconnected)"),
         (false, false, _) => "off".into(),
         (true, _, Charge::Charging) => format!("{pct} charging"),
         (true, _, Charge::Full) => format!("{pct} full"),

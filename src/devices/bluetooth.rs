@@ -2,6 +2,7 @@ use super::{Charge, Device, Kind};
 use crate::util::from_wide;
 use std::ptr::{null, null_mut};
 use windows_sys::core::GUID;
+use windows_sys::Win32::Devices::Bluetooth::*;
 use windows_sys::Win32::Devices::DeviceAndDriverInstallation::*;
 use windows_sys::Win32::Devices::Properties::DEVPROPKEY;
 use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
@@ -23,6 +24,7 @@ const SUFFIXES: [&str; 4] = [" Hands-Free AG", " Hands-Free", " Avrcp Transport"
 
 pub fn read() -> Vec<Device> {
     let mut out: Vec<Device> = Vec::new();
+    let states = connection_states();
     unsafe {
         let set = SetupDiGetClassDevsW(null(), null(), null_mut(), DIGCF_ALLCLASSES | DIGCF_PRESENT);
         if set == INVALID_HANDLE_VALUE as isize {
@@ -68,6 +70,7 @@ pub fn read() -> Vec<Device> {
             } else {
                 Kind::Other
             };
+            let online = states.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)).map_or(true, |(_, c)| *c);
             out.push(Device {
                 key: format!("bt:{name}"),
                 name,
@@ -75,7 +78,7 @@ pub fn read() -> Vec<Device> {
                 percent: Some(pct),
                 charge: Charge::Unknown,
                 approx: false,
-                online: true,
+                online,
                 last_seen: 0,
             });
         }
@@ -93,4 +96,31 @@ unsafe fn prop_string(set: isize, d: &SP_DEVINFO_DATA, key: &DEVPROPKEY) -> Opti
     }
     let s = from_wide(&buf);
     (!s.is_empty()).then_some(s)
+}
+
+pub fn connection_states() -> Vec<(String, bool)> {
+    let mut out = Vec::new();
+    unsafe {
+        let mut params: BLUETOOTH_DEVICE_SEARCH_PARAMS = std::mem::zeroed();
+        params.dwSize = std::mem::size_of::<BLUETOOTH_DEVICE_SEARCH_PARAMS>() as u32;
+        params.fReturnAuthenticated = 1;
+        params.fReturnRemembered = 1;
+        params.fReturnConnected = 1;
+        let mut info: BLUETOOTH_DEVICE_INFO = std::mem::zeroed();
+        info.dwSize = std::mem::size_of::<BLUETOOTH_DEVICE_INFO>() as u32;
+        let find = BluetoothFindFirstDevice(&params, &mut info);
+        if find.is_null() {
+            return out;
+        }
+        loop {
+            out.push((from_wide(&info.szName), info.fConnected != 0));
+            info = std::mem::zeroed();
+            info.dwSize = std::mem::size_of::<BLUETOOTH_DEVICE_INFO>() as u32;
+            if BluetoothFindNextDevice(find, &mut info) == 0 {
+                break;
+            }
+        }
+        BluetoothFindDeviceClose(find);
+    }
+    out
 }
