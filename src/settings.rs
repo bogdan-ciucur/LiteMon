@@ -38,12 +38,16 @@ pub enum Hit {
     Interval(u32),
     Units(bool),
     Autostart,
+    Font,
+    Weight(i32),
+    TextSize(u32),
 }
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum PickMode {
     Icon,
     Color,
+    Font,
 }
 
 pub struct Settings {
@@ -116,9 +120,9 @@ impl P {
         }
     }
     pub(crate) fn text_mid(&mut self, s: &str, x: i32, y: i32, h: i32, px: i32, weight: i32, rgb: u32) {
-        if self.c.is_some() {
-            let m = text_mask(s, px, weight);
-            self.mask(&m, x, y + (h - m.h) / 2, rgb);
+        if let Some(c) = &mut self.c {
+            let t = crate::gfx::text_lcd(s, px, weight);
+            c.lcd(&t, x, y + (h - t.h) / 2, rgb);
         }
     }
 }
@@ -313,6 +317,45 @@ fn render(app: &App, dpi: u32, height: Option<i32>) -> (Option<Canvas>, i32, Vec
     );
     y += ctl_h + sc(22.0);
 
+    p.text_mid("Appearance", pad, y, sc(24.0), title, 600, t.text());
+    y += sc(32.0);
+    p.text_mid("Font", pad, y, ctl_h, font, 400, t.text());
+    let fw = (text_width(&app.cfg.font, font, 400) + sc(44.0)).max(sc(170.0));
+    let fx = right - fw;
+    let hov = hover == Some(Hit::Font);
+    p.rrect(fx, y, fw, ctl_h, 5.0 * s, if hov { t.hover() } else { t.control() });
+    p.frame(fx, y, fw, ctl_h, 5.0 * s, 1.0 * s, if hov { t.text() } else { t.border() });
+    if let Some(c) = &mut p.c {
+        let tx = crate::gfx::text_lcd_face(&app.cfg.font, &app.cfg.font, font, 400);
+        c.lcd(&tx, fx + sc(10.0), y + (ctl_h - tx.h) / 2, t.text());
+        let asz = sc(12.0);
+        let m = raster(&[add(Prim::Poly(&DOWN))], asz, asz, asz as f32 / 16.0);
+        c.mask(&m, right - sc(12.0) - asz, y + (ctl_h - asz) / 2, t.muted(), 255);
+    }
+    hits.push((rect(fx, y, fw, ctl_h), Hit::Font));
+    y += ctl_h + sc(10.0);
+    p.text_mid("Weight", pad, y, ctl_h, font, 400, t.text());
+    let wt = app.cfg.weight;
+    segmented(
+        &mut p,
+        &mut hits,
+        right,
+        y,
+        ctl_h,
+        &[("Regular", Hit::Weight(400), wt == 400), ("Semibold", Hit::Weight(600), wt == 600), ("Bold", Hit::Weight(700), wt == 700)],
+        hover,
+        t,
+        s,
+        font,
+    );
+    y += ctl_h + sc(10.0);
+    p.text_mid("Text size", pad, y, ctl_h, font, 400, t.text());
+    let ts = app.cfg.text_scale;
+    let sizes: Vec<(&str, Hit, bool)> =
+        [("90%", 90u32), ("100%", 100), ("115%", 115), ("130%", 130)].iter().map(|&(l, v)| (l, Hit::TextSize(v), ts == v)).collect();
+    segmented(&mut p, &mut hits, right, y, ctl_h, &sizes, hover, t, s, font);
+    y += ctl_h + sc(22.0);
+
     p.text_mid("General", pad, y, sc(24.0), title, 600, t.text());
     y += sc(32.0);
     p.text_mid("Refresh every", pad, y, ctl_h, font, 400, t.text());
@@ -342,16 +385,49 @@ fn render(app: &App, dpi: u32, height: Option<i32>) -> (Option<Canvas>, i32, Vec
     (p.c, y, hits)
 }
 
+pub const FONT_CHOICES: [&str; 14] = [
+    "Segoe UI",
+    "Segoe UI Variable Text",
+    "Bahnschrift",
+    "Arial",
+    "Calibri",
+    "Candara",
+    "Corbel",
+    "Tahoma",
+    "Verdana",
+    "Trebuchet MS",
+    "Consolas",
+    "Cascadia Mono",
+    "Lucida Console",
+    "Georgia",
+];
+
+thread_local! {
+    static INSTALLED_FONTS: RefCell<Option<Vec<&'static str>>> = const { RefCell::new(None) };
+}
+
+fn font_list() -> Vec<&'static str> {
+    INSTALLED_FONTS.with(|f| {
+        f.borrow_mut()
+            .get_or_insert_with(|| FONT_CHOICES.iter().copied().filter(|n| crate::gfx::font_installed(n)).collect())
+            .clone()
+    })
+}
+
 fn picker_layout(mode: PickMode, s: f32) -> (usize, i32, i32, usize) {
     let sc = |v: f32| (v * s).round() as i32;
     match mode {
         PickMode::Icon => (6, sc(40.0), sc(10.0), ICONS.len()),
         PickMode::Color => (6, sc(34.0), sc(10.0), PALETTE.len() + 1),
+        PickMode::Font => (1, sc(32.0), sc(8.0), font_list().len()),
     }
 }
 
 fn picker_size(mode: PickMode, s: f32) -> (i32, i32) {
     let (cols, cell, pad, n) = picker_layout(mode, s);
+    if mode == PickMode::Font {
+        return ((280.0 * s) as i32, pad * 2 + cell * n as i32);
+    }
     let rows = n.div_ceil(cols) as i32;
     let label = if mode == PickMode::Icon { (26.0 * s) as i32 } else { 0 };
     (pad * 2 + cell * cols as i32, pad * 2 + cell * rows + label)
@@ -365,8 +441,27 @@ fn render_picker(app: &App, dpi: u32) -> (Canvas, Vec<(RECT, usize)>) {
     let (cols, cell, pad, n) = picker_layout(st.picker_mode, s);
     let mut c = Canvas::new(w, h);
     c.clear(t.back(), 255);
-    let item = &app.cfg.items[st.picker_item.min(app.cfg.items.len() - 1)];
     let mut hits = Vec::new();
+    if st.picker_mode == PickMode::Font {
+        let px = (14.0 * s).round() as i32;
+        for (i, name) in font_list().iter().enumerate() {
+            let y = pad + i as i32 * cell;
+            let inset = (3.0 * s) as i32;
+            let selected = name.eq_ignore_ascii_case(&app.cfg.font);
+            if selected || st.picker_hover == Some(i) {
+                c.rrect(inset, y + inset / 2, w - inset * 2, cell - inset, 5.0 * s, t.hover(), 255);
+            }
+            if selected {
+                c.rect(inset, y + cell / 4, (3.0 * s) as i32, cell / 2, t.accent(), 255);
+            }
+            let tx = crate::gfx::text_lcd_face(name, name, px, 400);
+            c.lcd(&tx, (14.0 * s) as i32, y + (cell - tx.h) / 2, t.text());
+            hits.push((rect(0, y, w, cell), i));
+        }
+        let _ = cols;
+        return (c, hits);
+    }
+    let item = &app.cfg.items[st.picker_item.min(app.cfg.items.len() - 1)];
     for i in 0..n {
         let (cx, cy) = (pad + (i % cols) as i32 * cell, pad + (i / cols) as i32 * cell);
         let inset = (3.0 * s) as i32;
@@ -404,6 +499,7 @@ fn render_picker(app: &App, dpi: u32) -> (Canvas, Vec<(RECT, usize)>) {
                     c.mask(&m, x + (cw - tw) / 2, y + (cw - m.h) / 2, t.text(), 255);
                 }
             }
+            PickMode::Font => {}
         }
         hits.push((rect(cx, cy, cell, cell), i));
     }
@@ -710,6 +806,9 @@ impl App {
             }
             Hit::Icon(i) => return self.open_picker(i, PickMode::Icon),
             Hit::Color(i) => return self.open_picker(i, PickMode::Color),
+            Hit::Font => return self.open_picker(0, PickMode::Font),
+            Hit::Weight(w) => self.cfg.weight = w,
+            Hit::TextSize(v) => self.cfg.text_scale = v,
             _ => return,
         }
         self.changed();
@@ -725,7 +824,11 @@ impl App {
             st.picker_item = item;
             st.picker_mode = mode;
             st.picker_hover = None;
-            let target = if mode == PickMode::Icon { Hit::Icon(item) } else { Hit::Color(item) };
+            let target = match mode {
+                PickMode::Icon => Hit::Icon(item),
+                PickMode::Color => Hit::Color(item),
+                PickMode::Font => Hit::Font,
+            };
             let Some(r) = st.hits.borrow().iter().find(|(_, h)| *h == target).map(|(r, _)| *r) else { return };
             let mut pt = POINT { x: r.left, y: r.bottom };
             ClientToScreen(st.hwnd, &mut pt);
@@ -758,10 +861,19 @@ impl App {
 
     fn picker_choose(&mut self, idx: usize) {
         let item = self.settings.picker_item;
+        if self.settings.picker_mode == PickMode::Font {
+            if let Some(name) = font_list().get(idx) {
+                self.cfg.font = name.to_string();
+                self.changed();
+                self.settings.relayout(self);
+            }
+            return;
+        }
         if item >= self.cfg.items.len() {
             return;
         }
         match self.settings.picker_mode {
+            PickMode::Font => {}
             PickMode::Icon => {
                 if let Some(d) = ICONS.get(idx) {
                     self.cfg.items[item].icon = d.id.to_string();

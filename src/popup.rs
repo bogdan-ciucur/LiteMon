@@ -1,5 +1,5 @@
 use crate::app::{instance, with_app_ref};
-use crate::gfx::{blit, text_mask, text_width, Canvas};
+use crate::gfx::{blit, text_lcd, text_width, Canvas};
 use crate::icons;
 use crate::theme::Theme;
 use crate::util::{ticks, wide};
@@ -47,6 +47,8 @@ impl Row {
 pub struct Popup {
     pub hwnd: HWND,
     pub rows: Vec<Row>,
+    pub scale: u32,
+    pub weight: i32,
 }
 
 pub fn recently_hidden() -> bool {
@@ -89,7 +91,7 @@ pub unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -
             let mut ps: PAINTSTRUCT = std::mem::zeroed();
             let dc = BeginPaint(h, &mut ps);
             let dpi = GetDpiForWindow(h).max(96);
-            if let Some(c) = with_app_ref(|a| render(&a.popup.rows, &a.theme, dpi)) {
+            if let Some(c) = with_app_ref(|a| render(&a.popup, &a.theme, dpi)) {
                 blit(dc, &c, 0, 0);
             }
             EndPaint(h, &ps);
@@ -111,8 +113,8 @@ struct Metrics {
     icon: i32,
 }
 
-fn metrics(dpi: u32) -> Metrics {
-    let s = dpi as f32 / 96.0;
+fn metrics(dpi: u32, scale: u32) -> Metrics {
+    let s = dpi as f32 / 96.0 * scale as f32 / 100.0;
     let sc = |v: f32| (v * s).round() as i32;
     Metrics {
         s,
@@ -157,8 +159,10 @@ fn height(rows: &[Row], m: &Metrics) -> i32 {
     h
 }
 
-pub fn render(rows: &[Row], theme: &Theme, dpi: u32) -> Canvas {
-    let m = metrics(dpi);
+pub fn render(p: &Popup, theme: &Theme, dpi: u32) -> Canvas {
+    let rows = &p.rows;
+    let m = metrics(dpi, p.scale);
+    let vw = p.weight.min(600);
     let h = height(rows, &m);
     let mut c = Canvas::new(m.width, h);
     c.clear(theme.back(), 255);
@@ -170,12 +174,12 @@ pub fn render(rows: &[Row], theme: &Theme, dpi: u32) -> Canvas {
                 if i > 0 {
                     c.rect(left, y + (5.0 * m.s) as i32, right - left, 1.max(m.s as i32), theme.line(), 255);
                 }
-                let t = text_mask(&r.label, m.font, 600);
+                let t = text_lcd(&r.label, m.font, 600);
                 let ty = y + (8.0 * m.s) as i32 + (m.header - (8.0 * m.s) as i32 - t.h) / 2;
-                c.mask(&t, left, ty, theme.text(), 255);
+                c.lcd(&t, left, ty, theme.text());
                 if !r.value.is_empty() {
-                    let v = text_mask(&r.value, m.small, 400);
-                    c.mask(&v, right - v.w, ty + (t.h - v.h) / 2, theme.muted(), 255);
+                    let v = text_lcd(&r.value, m.small, 400);
+                    c.lcd(&v, right - v.w, ty + (t.h - v.h) / 2, theme.muted());
                 }
                 y += m.header;
             }
@@ -186,17 +190,17 @@ pub fn render(rows: &[Row], theme: &Theme, dpi: u32) -> Canvas {
                     c.mask(&im, lx, y + (m.row - m.icon) / 2, *color, 255);
                     lx += m.icon + (8.0 * m.s) as i32;
                 }
-                let v = text_mask(&r.value, m.font, 400);
-                let l = text_mask(&r.label, m.font, 400);
-                c.mask(&l, lx, y + (m.row - l.h) / 2, theme.muted(), 255);
-                c.mask(&v, right - v.w, y + (m.row - v.h) / 2, r.color.unwrap_or(theme.text()), 255);
+                let v = text_lcd(&r.value, m.font, vw);
+                let l = text_lcd(&r.label, m.font, 400);
+                c.lcd(&l, lx, y + (m.row - l.h) / 2, theme.muted());
+                c.lcd(&v, right - v.w, y + (m.row - v.h) / 2, r.color.unwrap_or(theme.text()));
                 y += m.row;
             }
             RowKind::Note => {
                 y += (6.0 * m.s) as i32;
                 for line in wrap(&r.label, m.small, right - left) {
-                    let t = text_mask(&line, m.small, 400);
-                    c.mask(&t, left, y, theme.app(crate::theme::Status::Warn), 255);
+                    let t = text_lcd(&line, m.small, 400);
+                    c.lcd(&t, left, y, theme.app(crate::theme::Status::Warn));
                     y += m.note_line;
                 }
                 y += (2.0 * m.s) as i32;
@@ -208,7 +212,7 @@ pub fn render(rows: &[Row], theme: &Theme, dpi: u32) -> Canvas {
 
 impl Popup {
     pub fn new() -> Popup {
-        Popup { hwnd: null_mut(), rows: Vec::new() }
+        Popup { hwnd: null_mut(), rows: Vec::new(), scale: 100, weight: 700 }
     }
 
     pub fn visible(&self) -> bool {
@@ -254,7 +258,7 @@ impl Popup {
             let mut dpi_x = 96u32;
             let mut dpi_y = 96u32;
             windows_sys::Win32::UI::HiDpi::GetDpiForMonitor(mon, windows_sys::Win32::UI::HiDpi::MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
-            let m = metrics(dpi_x);
+            let m = metrics(dpi_x, self.scale);
             let (w, h) = (m.width, height(&self.rows, &m));
             let wa = mi.rcWork;
             let gap = (10.0 * m.s) as i32;
@@ -279,7 +283,7 @@ impl Popup {
         self.rows = rows;
         unsafe {
             let dpi = GetDpiForWindow(self.hwnd).max(96);
-            let m = metrics(dpi);
+            let m = metrics(dpi, self.scale);
             let h = height(&self.rows, &m);
             let mut r: RECT = std::mem::zeroed();
             GetWindowRect(self.hwnd, &mut r);

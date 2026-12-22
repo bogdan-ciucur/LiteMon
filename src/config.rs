@@ -32,6 +32,9 @@ pub struct Config {
     pub rows: u32,
     pub position: Position,
     pub panel_enabled: bool,
+    pub font: String,
+    pub weight: i32,
+    pub text_scale: u32,
 }
 
 pub const SENSORS: &[(&str, &str, bool, &str, u32)] = &[
@@ -77,6 +80,9 @@ impl Config {
             rows: 2,
             position: Position::NearTray,
             panel_enabled: false,
+            font: "Segoe UI".into(),
+            weight: 700,
+            text_scale: 100,
         }
     }
 
@@ -119,6 +125,9 @@ impl Config {
                     "rows" => self.rows = v.parse().unwrap_or(2u32).clamp(1, 2),
                     "position" => self.position = if v == "left" { Position::Left } else { Position::NearTray },
                     "panel" => self.panel_enabled = v != "0",
+                    "font" if !v.is_empty() => self.font = v.to_string(),
+                    "weight" => self.weight = match v.parse().unwrap_or(700) { w if w < 500 => 400, w if w < 650 => 600, _ => 700 },
+                    "text_scale" => self.text_scale = v.parse().unwrap_or(100u32).clamp(80, 150),
                     _ => {}
                 }
             } else if let Some(id) = section.strip_prefix("item ") {
@@ -152,6 +161,9 @@ impl Config {
         let _ = writeln!(s, "rows={}", self.rows);
         let _ = writeln!(s, "position={}", if self.position == Position::Left { "left" } else { "tray" });
         let _ = writeln!(s, "panel={}", self.panel_enabled as u8);
+        let _ = writeln!(s, "font={}", self.font);
+        let _ = writeln!(s, "weight={}", self.weight);
+        let _ = writeln!(s, "text_scale={}", self.text_scale);
         for it in &self.items {
             let _ = writeln!(s, "\n[item {}]", it.id);
             if it.is_device() {

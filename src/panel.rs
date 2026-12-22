@@ -140,7 +140,8 @@ impl Panel {
 
             let h = tbr.bottom - tbr.top;
             let icon = sc(16.0);
-            let font = sc(12.0);
+            let font = sc(12.0 * cfg.text_scale as f32 / 100.0);
+            let weight = cfg.weight;
             let line = (font as f32 * 1.34).round() as i32;
             let row_gap = sc(1.0);
             let rows = if cfg.rows >= 2 && h >= 2 * line + row_gap + sc(4.0) { 2 } else { 1 } as usize;
@@ -153,7 +154,7 @@ impl Panel {
                 .iter()
                 .map(|c| {
                     icon + gap
-                        + c.iter().map(|v| text_width(v.template, font, 600).max(text_width(&v.text, font, 600))).max().unwrap_or(0)
+                        + c.iter().map(|v| text_width(v.template, font, weight).max(text_width(&v.text, font, weight))).max().unwrap_or(0)
                 })
                 .collect();
             let w = pad * 2 + widths.iter().sum::<i32>() + col_gap * (widths.len() as i32 - 1).max(0);
@@ -165,7 +166,7 @@ impl Panel {
             let y = tbr.top;
 
             let mut hasher = DefaultHasher::new();
-            (x, y, w, h, rows, theme.light_taskbar).hash(&mut hasher);
+            (x, y, w, h, rows, theme.light_taskbar, cfg.weight, cfg.text_scale, &cfg.font).hash(&mut hasher);
             for v in views {
                 (&v.text, &v.icon, v.color, v.status as u8).hash(&mut hasher);
             }
@@ -185,7 +186,7 @@ impl Panel {
                     let ry = top + ri as i32 * (line + row_gap);
                     let m = icons::mask(&v.icon, icon);
                     c.mask(&m, cx, ry + (line - icon) / 2, v.color, 255);
-                    let t = text_mask(&v.text, font, 600);
+                    let t = text_mask(&v.text, font, weight);
                     c.mask(&t, cx + icon + gap - 1, ry + (line - t.h) / 2, match v.battery { Some(b) if v.online && v.status != crate::theme::Status::Good => b, _ => theme.taskbar(v.status) }, 255);
                 }
                 cx += widths[ci] + col_gap;

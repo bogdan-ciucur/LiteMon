@@ -27,7 +27,7 @@ fn uid(id: &str) -> u32 {
     (h & 0x7FFF_FFFF) | 0x100
 }
 
-pub fn render_value(v: &ItemView, fore: u32, size: i32) -> Canvas {
+pub fn render_value(v: &ItemView, fore: u32, size: i32, weight: i32) -> Canvas {
     let mut c = Canvas::new(size, size);
     let bar = (size / 8).max(2);
     match v.level {
@@ -45,7 +45,7 @@ pub fn render_value(v: &ItemView, fore: u32, size: i32) -> Canvas {
     };
     let mut px = size + size / 3;
     loop {
-        let m = text_mask(text, px, 700);
+        let m = text_mask(text, px, weight);
         if let Some((x0, y0, x1, y1)) = m.bbox() {
             let (bw, bh) = (x1 - x0, y1 - y0);
             if (bw <= aw && bh <= ah) || px <= 6 {
@@ -141,16 +141,16 @@ impl Tray {
         }
     }
 
-    pub fn update(&mut self, main: HWND, items: &[(String, ItemView)], theme: &Theme, app_icon: bool) {
+    pub fn update(&mut self, main: HWND, items: &[(String, ItemView)], theme: &Theme, app_icon: bool, weight: i32) {
         let size = unsafe { GetSystemMetrics(SM_CXSMICON) };
         let mut keep: Vec<String> = Vec::new();
         for (id, v) in items {
             let fore = theme.taskbar(v.status);
-            let key = format!("{}|{}|{}|{}|{:?}|{}|{}", v.text, fore, v.color, size, v.level, v.picture, v.icon) + &format!("|{:?}|{}", v.battery, v.online);
+            let key = format!("{}|{}|{}|{}|{:?}|{}|{}|{}|{}", v.text, fore, v.color, size, v.level, v.picture, v.icon, weight, crate::gfx::face()) + &format!("|{:?}|{}", v.battery, v.online);
             if v.picture {
                 self.set(main, id, key, &v.tip, || render_picture(v, theme, size));
             } else {
-                self.set(main, id, key, &v.tip, || render_value(v, fore, size));
+                self.set(main, id, key, &v.tip, || render_value(v, fore, size, weight));
             }
             keep.push(id.clone());
         }

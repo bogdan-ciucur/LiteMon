@@ -57,7 +57,8 @@ fn main() {
         return;
     }
     if let Some(Some(out)) = arg_after("--preview") {
-        preview(&out);
+        let face = args.iter().position(|a| a == "--preview").and_then(|i| args.get(i + 2)).map(|s| s.as_str());
+        preview(&out, face);
         return;
     }
 
@@ -309,8 +310,11 @@ fn diag(out: String) {
     let _ = std::fs::write(out, log.join("\r\n"));
 }
 
-fn preview(out: &str) {
+fn preview(out: &str, face: Option<&str>) {
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    if let Some(f) = face {
+        gfx::set_face(f);
+    }
     let sizes = [16, 20, 24, 32, 64];
     let cell = 72;
     let n = icons::ICONS.len() as i32;
@@ -353,7 +357,7 @@ fn preview(out: &str) {
                 battery: Some(app::battery_color(p, false)),
                 online,
             };
-            for (k, pic) in [tray::render_picture(&v, &theme, 16), tray::render_value(&v, theme.taskbar(status), 16)].iter().enumerate() {
+            for (k, pic) in [tray::render_picture(&v, &theme, 16), tray::render_value(&v, theme.taskbar(status), 16, 700)].iter().enumerate() {
                 let mut big = gfx::Canvas::new(48, 48);
                 for yy in 0..48 {
                     for xx in 0..48 {

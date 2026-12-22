@@ -264,11 +264,14 @@ impl App {
     }
 
     pub fn refresh(&mut self) {
+        crate::gfx::set_face(&self.cfg.font);
+        self.popup.scale = self.cfg.text_scale;
+        self.popup.weight = self.cfg.weight;
         let panel_views: Vec<ItemView> = self.cfg.items.iter().filter(|i| i.panel).map(|i| self.view(i)).collect();
         self.panel.update(&panel_views, &self.cfg, &self.theme);
         let tray_items: Vec<(String, ItemView)> = self.cfg.items.iter().filter(|i| i.tray).map(|i| (i.id.clone(), self.view(i))).collect();
         let app_icon = tray_items.is_empty() && (!self.cfg.panel_enabled || panel_views.is_empty());
-        self.tray.update(self.main, &tray_items, &self.theme, app_icon);
+        self.tray.update(self.main, &tray_items, &self.theme, app_icon, self.cfg.weight);
         if self.popup.visible() {
             let rows = self.popup_rows();
             self.popup.set_rows(rows);
