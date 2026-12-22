@@ -35,6 +35,7 @@ pub struct Config {
     pub font: String,
     pub weight: i32,
     pub text_scale: u32,
+    pub tray_units: bool,
 }
 
 pub const SENSORS: &[(&str, &str, bool, &str, u32)] = &[
@@ -83,6 +84,7 @@ impl Config {
             font: "Segoe UI".into(),
             weight: 700,
             text_scale: 100,
+            tray_units: true,
         }
     }
 
@@ -127,7 +129,8 @@ impl Config {
                     "panel" => self.panel_enabled = v != "0",
                     "font" if !v.is_empty() => self.font = v.to_string(),
                     "weight" => self.weight = match v.parse().unwrap_or(700) { w if w < 500 => 400, w if w < 650 => 600, _ => 700 },
-                    "text_scale" => self.text_scale = v.parse().unwrap_or(100u32).clamp(80, 150),
+                    "text_scale" => self.text_scale = v.parse().unwrap_or(100u32).clamp(50, 100),
+                    "tray_units" => self.tray_units = v != "0",
                     _ => {}
                 }
             } else if let Some(id) = section.strip_prefix("item ") {
@@ -164,6 +167,7 @@ impl Config {
         let _ = writeln!(s, "font={}", self.font);
         let _ = writeln!(s, "weight={}", self.weight);
         let _ = writeln!(s, "text_scale={}", self.text_scale);
+        let _ = writeln!(s, "tray_units={}", self.tray_units as u8);
         for it in &self.items {
             let _ = writeln!(s, "\n[item {}]", it.id);
             if it.is_device() {

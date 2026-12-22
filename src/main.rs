@@ -76,6 +76,7 @@ fn main() {
         let class = wide("LiteMonMain");
         let main = CreateWindowExW(0, class.as_ptr(), class.as_ptr(), WS_OVERLAPPED, 0, 0, 0, 0, null_mut(), null_mut(), instance(), null());
         set_main_hwnd(main);
+        ChangeWindowMessageFilterEx(main, WM_APP_QUIT, MSGFLT_ALLOW, null_mut());
         let tc = wide("TaskbarCreated");
         TASKBAR_CREATED.store(RegisterWindowMessageW(tc.as_ptr()), Ordering::Relaxed);
 
@@ -219,6 +220,10 @@ unsafe extern "system" fn main_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             with_app(|a| a.tick());
             0
         }
+        WM_APP_QUIT => {
+            exit();
+            0
+        }
         WM_APP_DEVICES => {
             with_app(|a| a.devices_updated());
             0
@@ -357,7 +362,7 @@ fn preview(out: &str, face: Option<&str>) {
                 battery: Some(app::battery_color(p, false)),
                 online,
             };
-            for (k, pic) in [tray::render_picture(&v, &theme, 16), tray::render_value(&v, theme.taskbar(status), 16, 700)].iter().enumerate() {
+            for (k, pic) in [tray::render_picture(&v, &theme, 16), tray::render_value(&v, theme.taskbar(status), 16, 700, true, 100)].iter().enumerate() {
                 let mut big = gfx::Canvas::new(48, 48);
                 for yy in 0..48 {
                     for xx in 0..48 {
@@ -381,6 +386,37 @@ fn preview(out: &str, face: Option<&str>) {
             x += 56;
         }
         x += 24;
+    }
+    let samples = [("53°", 0x76B900), ("46°", 0xFF7A1E), ("49%", 0x3C8CFF), ("6%", 0xFFAA32), ("--", 0xFF7A1E), ("100%", 0x3C8CFF), ("3.88", 0xF0D246)];
+    for (i, (text, color)) in samples.iter().chain(samples.iter()).copied().enumerate() {
+        let units = i < samples.len();
+        let x = 10 + i as i32 * 56 + if units { 0 } else { 30 };
+        let v = ItemView {
+            icon: "dot".into(),
+            color,
+            text: text.into(),
+            template: "100%",
+            status: theme::Status::Normal,
+            tip: String::new(),
+            level: None,
+            picture: false,
+            battery: None,
+            online: true,
+        };
+        let pic = tray::render_value(&v, 0xFFFFFF, 16, 700, units, 100);
+        let yy = c.h - 52;
+        for py in 0..48 {
+            for px in 0..48 {
+                let src = pic.px[((py / 3) * 16 + px / 3) as usize];
+                let a = src >> 24;
+                if a != 0 {
+                    let idx = ((yy + py) * c.w + x + px) as usize;
+                    let d = c.px[idx];
+                    let mix = |sh: u32| ((((src >> sh) & 255) + ((d >> sh) & 255) * (255 - a) / 255).min(255)) << sh;
+                    c.px[idx] = 0xFF00_0000 | mix(16) | mix(8) | mix(0);
+                }
+            }
+        }
     }
     gfx::save_bmp(&c, out);
 }

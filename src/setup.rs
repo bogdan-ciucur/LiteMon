@@ -80,7 +80,7 @@ fn close_running() {
         if h.is_null() {
             return;
         }
-        PostMessageW(h, crate::app::WM_APP_CMD, crate::app::CMD_EXIT, 0);
+        PostMessageW(h, crate::app::WM_APP_QUIT, 0, 0);
         for _ in 0..30 {
             std::thread::sleep(std::time::Duration::from_millis(100));
             if FindWindowW(class.as_ptr(), null()).is_null() {

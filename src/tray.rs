@@ -2,6 +2,7 @@ use crate::app::{ItemView, WM_APP_TRAY};
 use crate::gfx::{make_icon, text_mask, Canvas};
 use crate::icons;
 use crate::theme::{Status, Theme};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::Shell::*;
@@ -27,7 +28,7 @@ fn uid(id: &str) -> u32 {
     (h & 0x7FFF_FFFF) | 0x100
 }
 
-pub fn render_value(v: &ItemView, fore: u32, size: i32, weight: i32) -> Canvas {
+pub fn render_value(v: &ItemView, fore: u32, size: i32, weight: i32, units: bool, scale: u32) -> Canvas {
     let mut c = Canvas::new(size, size);
     let bar = (size / 8).max(2);
     match v.level {
@@ -39,26 +40,47 @@ pub fn render_value(v: &ItemView, fore: u32, size: i32, weight: i32) -> Canvas {
         _ => fore,
     };
     let (aw, ah) = (size, size - bar - 1);
-    let text = match v.text.strip_suffix('%') {
-        Some(t) if v.text.chars().count() > 2 => t,
-        _ => v.text.as_str(),
-    };
-    let mut px = size + size / 3;
+    let (text, template) = if units { (v.text.as_str(), "88%") } else { (v.text.trim_end_matches(['%', '°']), "88") };
+    let mut px = (digit_px(aw, ah, weight, template) * scale.clamp(50, 100) as i32 / 100).max(6);
     loop {
         let m = text_mask(text, px, weight);
-        if let Some((x0, y0, x1, y1)) = m.bbox() {
-            let (bw, bh) = (x1 - x0, y1 - y0);
-            if (bw <= aw && bh <= ah) || px <= 6 {
-                let crop = m.crop(x0, y0, x1, y1);
-                c.mask(&crop, (aw - bw) / 2, (ah - bh) / 2, fore, 255);
-                break;
-            }
-        } else {
+        let Some((x0, _, x1, _)) = m.bbox() else { break };
+        let bw = x1 - x0;
+        if bw <= aw || px <= 6 {
+            let (y0, y1) = digit_rows(px, weight, template);
+            let crop = m.crop(x0, y0.min(m.h), x1, y1.min(m.h));
+            c.mask(&crop, (aw - bw) / 2, (ah - crop.h) / 2, fore, 255);
             break;
         }
         px -= 1;
     }
     c
+}
+
+thread_local! {
+    static DIGIT_PX: RefCell<HashMap<(i32, i32, i32, String, &'static str), i32>> = RefCell::new(HashMap::new());
+}
+
+fn digit_rows(px: i32, weight: i32, template: &str) -> (i32, i32) {
+    text_mask(template, px, weight).bbox().map_or((0, px), |(_, y0, _, y1)| (y0, y1))
+}
+
+fn digit_px(aw: i32, ah: i32, weight: i32, template: &'static str) -> i32 {
+    let key = (aw, ah, weight, crate::gfx::face(), template);
+    if let Some(px) = DIGIT_PX.with(|d| d.borrow().get(&key).copied()) {
+        return px;
+    }
+    let mut px = aw + aw / 2;
+    while px > 6 {
+        if let Some((x0, y0, x1, y1)) = text_mask(template, px, weight).bbox() {
+            if x1 - x0 <= aw && y1 - y0 <= ah {
+                break;
+            }
+        }
+        px -= 1;
+    }
+    DIGIT_PX.with(|d| d.borrow_mut().insert(key, px));
+    px
 }
 
 fn level_bar(c: &mut Canvas, v: &ItemView, p: u8, bar: i32) {
@@ -141,16 +163,16 @@ impl Tray {
         }
     }
 
-    pub fn update(&mut self, main: HWND, items: &[(String, ItemView)], theme: &Theme, app_icon: bool, weight: i32) {
+    pub fn update(&mut self, main: HWND, items: &[(String, ItemView)], theme: &Theme, app_icon: bool, weight: i32, units: bool, scale: u32) {
         let size = unsafe { GetSystemMetrics(SM_CXSMICON) };
         let mut keep: Vec<String> = Vec::new();
         for (id, v) in items {
             let fore = theme.taskbar(v.status);
-            let key = format!("{}|{}|{}|{}|{:?}|{}|{}|{}|{}", v.text, fore, v.color, size, v.level, v.picture, v.icon, weight, crate::gfx::face()) + &format!("|{:?}|{}", v.battery, v.online);
+            let key = format!("{}|{}|{}|{}|{:?}|{}|{}|{}|{}", v.text, fore, v.color, size, v.level, v.picture, v.icon, weight, crate::gfx::face()) + &format!("|{units}|{scale}") + &format!("|{:?}|{}", v.battery, v.online);
             if v.picture {
                 self.set(main, id, key, &v.tip, || render_picture(v, theme, size));
             } else {
-                self.set(main, id, key, &v.tip, || render_value(v, fore, size, weight));
+                self.set(main, id, key, &v.tip, || render_value(v, fore, size, weight, units, scale));
             }
             keep.push(id.clone());
         }

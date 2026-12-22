@@ -17,6 +17,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 pub const WM_APP_DEVICES: u32 = WM_APP + 1;
 pub const WM_APP_TRAY: u32 = WM_APP + 2;
 pub const WM_APP_CMD: u32 = WM_APP + 3;
+pub const WM_APP_QUIT: u32 = WM_APP + 9;
 
 pub const CMD_DETAILS: usize = 1;
 pub const CMD_MENU: usize = 2;
@@ -265,13 +266,12 @@ impl App {
 
     pub fn refresh(&mut self) {
         crate::gfx::set_face(&self.cfg.font);
-        self.popup.scale = self.cfg.text_scale;
         self.popup.weight = self.cfg.weight;
         let panel_views: Vec<ItemView> = self.cfg.items.iter().filter(|i| i.panel).map(|i| self.view(i)).collect();
         self.panel.update(&panel_views, &self.cfg, &self.theme);
         let tray_items: Vec<(String, ItemView)> = self.cfg.items.iter().filter(|i| i.tray).map(|i| (i.id.clone(), self.view(i))).collect();
         let app_icon = tray_items.is_empty() && (!self.cfg.panel_enabled || panel_views.is_empty());
-        self.tray.update(self.main, &tray_items, &self.theme, app_icon, self.cfg.weight);
+        self.tray.update(self.main, &tray_items, &self.theme, app_icon, self.cfg.weight, self.cfg.tray_units, self.cfg.text_scale);
         if self.popup.visible() {
             let rows = self.popup_rows();
             self.popup.set_rows(rows);

@@ -36,8 +36,9 @@ works without installing anything. From the tray menu, **Set up CPU temperature�
   its icon (19 built-in icons), its color (palette or custom), and its order. Also rows, position,
   refresh rate, °C/°F, and Start with Windows.
 - **Appearance**: pick the font (any of 14 that ship with Windows; Bahnschrift reads well in tiny
-  tray icons), the weight (Regular, Semibold, Bold) and the text size of the popup and panel (90–130%).
-  Text in the popup and settings uses ClearType.
+  tray icons) and the weight (Regular, Semibold, Bold). A slider sets the size of the tray numbers
+  (50–100% of the icon). All number icons share one size. You can show or hide the unit (`%`, `°`) on
+  them; hiding it gives bigger digits. Text in the popup and settings uses ClearType.
 
 Value colors: white = normal, yellow = warm / low battery, red = hot / critical, green = charging,
 grey = unavailable or device asleep (last known value).

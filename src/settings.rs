@@ -40,7 +40,8 @@ pub enum Hit {
     Autostart,
     Font,
     Weight(i32),
-    TextSize(u32),
+    TrayUnits(bool),
+    Slider,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -60,6 +61,8 @@ pub struct Settings {
     picker_mode: PickMode,
     picker_hover: Option<usize>,
     picker_hits: RefCell<Vec<(RECT, usize)>>,
+    slider: std::cell::Cell<RECT>,
+    dragging: bool,
     icons: Vec<HICON>,
 }
 
@@ -190,9 +193,10 @@ fn render(app: &App, dpi: u32, height: Option<i32>) -> (Option<Canvas>, i32, Vec
     let hover = app.settings.hover;
     let pad = sc(20.0);
     let row_h = sc(36.0);
-    let font = sc(13.0);
-    let small = sc(12.0);
-    let title = sc(15.0);
+    let ts = 1.0f32;
+    let font = sc(13.0 * ts);
+    let small = sc(12.0 * ts);
+    let title = sc(15.0 * ts);
     let cell = sc(44.0);
     let order_w = sc(52.0);
     let order_x = w - pad - order_w;
@@ -349,11 +353,28 @@ fn render(app: &App, dpi: u32, height: Option<i32>) -> (Option<Canvas>, i32, Vec
         font,
     );
     y += ctl_h + sc(10.0);
-    p.text_mid("Text size", pad, y, ctl_h, font, 400, t.text());
-    let ts = app.cfg.text_scale;
-    let sizes: Vec<(&str, Hit, bool)> =
-        [("90%", 90u32), ("100%", 100), ("115%", 115), ("130%", 130)].iter().map(|&(l, v)| (l, Hit::TextSize(v), ts == v)).collect();
-    segmented(&mut p, &mut hits, right, y, ctl_h, &sizes, hover, t, s, font);
+    p.text_mid("Tray number size", pad, y, ctl_h, font, 400, t.text());
+    let ts = app.cfg.text_scale.clamp(50, 100);
+    let label = format!("{ts}%");
+    let lw = text_width("100%", font, 400);
+    p.text_mid(&label, right - lw, y, ctl_h, font, 400, t.muted());
+    let track_w = sc(220.0);
+    let tx0 = right - lw - sc(14.0) - track_w;
+    let ty = y + ctl_h / 2;
+    let frac = (ts - 50) as f32 / 50.0;
+    let knob_x = tx0 + (frac * track_w as f32).round() as i32;
+    p.rrect(tx0, ty - sc(2.0), track_w, sc(4.0), 2.0 * s, t.border());
+    p.rrect(tx0, ty - sc(2.0), knob_x - tx0, sc(4.0), 2.0 * s, t.accent());
+    let kr = sc(if hover == Some(Hit::Slider) || app.settings.dragging { 9.0 } else { 8.0 });
+    p.rrect(knob_x - kr, ty - kr, kr * 2, kr * 2, kr as f32, t.accent());
+    p.rrect(knob_x - kr / 2, ty - kr / 2, kr, kr, (kr / 2) as f32, t.back());
+    let track = rect(tx0, y, track_w, ctl_h);
+    app.settings.slider.set(track);
+    hits.push((rect(tx0 - sc(10.0), y, track_w + sc(20.0), ctl_h), Hit::Slider));
+    y += ctl_h + sc(10.0);
+    p.text_mid("Units on tray icons", pad, y, ctl_h, font, 400, t.text());
+    let un = app.cfg.tray_units;
+    segmented(&mut p, &mut hits, right, y, ctl_h, &[("Show", Hit::TrayUnits(true), un), ("Hide (bigger digits)", Hit::TrayUnits(false), !un)], hover, t, s, font);
     y += ctl_h + sc(22.0);
 
     p.text_mid("General", pad, y, sc(24.0), title, 600, t.text());
@@ -542,10 +563,26 @@ pub unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -
             EndPaint(h, &ps);
             0
         }
+        WM_LBUTTONDOWN => {
+            let (x, y) = lparam_xy(l);
+            let on_slider = with_app_ref(|a| a.settings.hits.borrow().iter().any(|(r, hit)| *hit == Hit::Slider && inside(r, x, y))) == Some(true);
+            if on_slider {
+                SetCapture(h);
+                with_app(|a| {
+                    a.settings.dragging = true;
+                    a.slide_to(x);
+                });
+            }
+            0
+        }
         WM_MOUSEMOVE => {
             let (x, y) = lparam_xy(l);
             track_leave(h);
             with_app(|a| {
+                if a.settings.dragging {
+                    a.slide_to(x);
+                    return;
+                }
                 let hit = a.settings.hits.borrow().iter().find(|(r, _)| inside(r, x, y)).map(|(_, hit)| *hit);
                 if hit != a.settings.hover {
                     a.settings.hover = hit;
@@ -571,6 +608,16 @@ pub unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -
         }
         WM_LBUTTONUP => {
             let (x, y) = lparam_xy(l);
+            if with_app_ref(|a| a.settings.dragging) == Some(true) {
+                ReleaseCapture();
+                with_app(|a| {
+                    a.settings.dragging = false;
+                    a.slide_to(x);
+                    a.cfg.save();
+                    a.settings.invalidate();
+                });
+                return 0;
+            }
             let hit = with_app_ref(|a| a.settings.hits.borrow().iter().find(|(r, _)| inside(r, x, y)).map(|(_, hit)| *hit)).flatten();
             if let Some(hit) = hit {
                 with_app(|a| a.settings_click(hit));
@@ -683,6 +730,8 @@ impl Settings {
             picker_mode: PickMode::Icon,
             picker_hover: None,
             picker_hits: RefCell::new(Vec::new()),
+            slider: std::cell::Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }),
+            dragging: false,
             icons: Vec::new(),
         }
     }
@@ -808,7 +857,7 @@ impl App {
             Hit::Color(i) => return self.open_picker(i, PickMode::Color),
             Hit::Font => return self.open_picker(0, PickMode::Font),
             Hit::Weight(w) => self.cfg.weight = w,
-            Hit::TextSize(v) => self.cfg.text_scale = v,
+            Hit::TrayUnits(u) => self.cfg.tray_units = u,
             _ => return,
         }
         self.changed();
@@ -857,6 +906,18 @@ impl App {
             ShowWindow(hwnd, SW_SHOW);
             SetForegroundWindow(hwnd);
         }
+    }
+
+    fn slide_to(&mut self, x: i32) {
+        let r = self.settings.slider.get();
+        let w = (r.right - r.left).max(1);
+        let frac = ((x - r.left) as f32 / w as f32).clamp(0.0, 1.0);
+        let value = (50.0 + frac * 50.0).round() as u32;
+        if value != self.cfg.text_scale {
+            self.cfg.text_scale = value;
+            self.refresh();
+        }
+        self.settings.invalidate();
     }
 
     fn picker_choose(&mut self, idx: usize) {
